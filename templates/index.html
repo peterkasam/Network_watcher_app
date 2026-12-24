@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<!--
+  Tracker UI - one server-rendered page, no build step. Styled to match PowerShark.
+
+  Layout:   header bar (logo, wordmark, theme, tabs) -> one content box (toolbar, KPI strip, table) -> footer
+  Styling:  Tailwind (CDN) + the same CSS variables, fonts and components as PowerShark,
+            so the two tools look like one family. Dark by default; ?theme=light switches.
+  Data:     Flask fills in the table (Jinja escapes every value, so a device can't inject
+            HTML through its name). A small script filters rows and reloads after a scan.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo-mono.svg') }}">
+<script>
+  // Theme: "dark" (default) or "light"; ?theme=light / ?theme=dark in the URL overrides and remembers.
+  const qTheme = new URLSearchParams(location.search).get("theme");
+  if (qTheme === "light" || qTheme === "dark") localStorage.theme = qTheme;
+  document.documentElement.dataset.theme = localStorage.theme === "light" ? "light" : "dark";
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400..700&family=IBM+Plex+Mono:wght@600&display=swap">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  // Tailwind colour names map to the CSS variables below (bg-card, text-muted, border-line, ...)
+  const v = n => `var(--${n})`;
+  tailwind.config = { theme: { extend: {
+    colors: Object.fromEntries(["bg", "bar", "box", "card", "ink", "body", "muted", "line", "edge", "accent", "tint", "blue",
+                                "success", "attention", "danger", "green"].map(n => [n, v(n)])),
+    // One terminal font everywhere except the wordmark; falls back to the system monospace font when offline
+    fontFamily: Object.fromEntries(["sans", "heading", "display", "mono"].map(n =>
+      [n, ['"JetBrains Mono"', 'ui-monospace', '"SF Mono"', 'Menlo', 'monospace']])),
+  }}};
+</script>
+
+<style>
+  /* ---- Design tokens: identical to PowerShark (light-dark() follows the theme toggle) ---- */
+  [data-theme="light"] { color-scheme: light; }
+  [data-theme="dark"]  { color-scheme: dark; }
+  header               { color-scheme: dark; }          /* the header bar is always dark */
+  :root {
+    --bg:     light-dark(#f4f5f5, #0b0c0e);   /* page */
+    --bar:    #181b1f;                        /* header bar */
+    --box:    light-dark(#ffffff, #111217);   /* the central content box */
+    --card:   light-dark(#ffffff, #181b1f);   /* panels inside the box */
+    --ink:    light-dark(#24292e, #d8d9da);
+    --body:   light-dark(#3b4046, #ccccdc);
+    --muted:  light-dark(#6e7178, #8e8e99);
+    --line:   light-dark(#e4e5e7, #24262b);   /* solid 1px borders */
+    --edge:   light-dark(#d4d6d9, #2f3237);
+    --tint:   light-dark(#f0f1f3, #22252b);   /* hover / subtle fills */
+    --blue:   #3d71d9;
+    --accent: light-dark(#1f62e0, #6e9fff);
+    --green:  light-dark(#1a7f4b, #73bf69);
+    --success:   light-dark(#1a7f4b, #73bf69);
+    --attention: light-dark(#8a6c00, #fade2a);
+    --danger:    light-dark(#d02c3f, #f2495c);
+  }
+  /* One-colour logo: the SVG is a stencil, filled with the current text colour */
+  .mark { display: block; flex-shrink: 0; background: currentColor;
+          -webkit-mask: url({{ url_for('static', filename='logo-mono.svg') }}) center / contain no-repeat;
+                  mask: url({{ url_for('static', filename='logo-mono.svg') }}) center / contain no-repeat; }
+  .mark-lit { background: linear-gradient(160deg, #8dffbd, #2fd877 45%, #12a150); }
+  /* Terminal-style wordmark: > tracker */
+  .wordmark { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; font-weight: 600; letter-spacing: -.05em; white-space: nowrap; }
+  .wordmark .prompt { color: #2fd877; opacity: .65; margin-right: .3em; }
+  .wordmark .lit    { color: #2fd877; text-shadow: 0 0 14px #2fd87766; }
+  body { font-variant-ligatures: none; }
+  /* ---- Soft page gradient: a blue glow top-left, a green glow bottom-right (logo colours) - */
+  body {
+    background:
+      radial-gradient(60rem 40rem at 0% 0%, color-mix(in oklab, var(--blue) 7%, transparent), transparent 70%),
+      radial-gradient(50rem 36rem at 100% 100%, color-mix(in oklab, var(--green) 6%, transparent), transparent 70%),
+      linear-gradient(180deg, var(--bg), color-mix(in oklab, var(--bg) 92%, var(--blue)));
+    background-attachment: fixed;
+  }
+  /* ---- Header: charcoal behind the logo, fading into a blue glow with a warm orange edge -- */
+  .hdr {
+    background:
+      radial-gradient(36rem 20rem at 100% 110%, rgba(240, 90, 40, .30), transparent 65%),
+      radial-gradient(48rem 22rem at 80% -30%, rgba(61, 113, 217, .55), transparent 70%),
+      linear-gradient(100deg, #181b1f 0%, #181b1f 28%, #1b2233 58%, #223058 100%);
+  }
+  /* KPI strip: every tile draws its right + bottom line; the strip clips the outer ones */
+  .kpi-cell { box-shadow: 1px 0 0 var(--edge), 0 1px 0 var(--edge); }
+  /* ---- Footer: gradient box with three note cards --------------------------------------- */
+  .foot { border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+          background: linear-gradient(135deg, color-mix(in oklab, var(--blue) 12%, var(--box)) 0%,
+                                              var(--box) 50%,
+                                              color-mix(in oklab, var(--green) 8%, var(--box)) 100%); }
+  .foot-card { border: 1px solid var(--line); border-radius: 4px; padding: .85rem 1rem; background: var(--card); }
+  .foot-icon { display: inline-flex; flex-shrink: 0; }
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+</style>
+
+<style type="text/tailwindcss">
+@layer components {   /* utilities like "hidden" must still win over these */
+  .display { @apply text-[11px] font-semibold uppercase tracking-[0.05em]; }   /* small labels */
+  .input   { @apply h-8 rounded-[4px] border border-edge bg-box px-2.5 text-[13px] text-ink placeholder:text-muted focus:border-[var(--blue)] focus:outline-none; }
+  .btn     { @apply inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[4px] bg-tint px-3 text-[13px] font-medium text-ink hover:bg-edge; }
+  .btn-go  { @apply bg-blue text-white hover:bg-[#2f5fc4] disabled:cursor-default disabled:opacity-60; }
+  .btn-stop{ @apply bg-[#d10e5c] text-white hover:brightness-110; }
+  .tab     { @apply -mb-px flex items-center gap-2 border-b-2 border-transparent px-3 py-2.5 text-[13px] font-medium text-[#9fa1ab] hover:text-white; }
+  .tab.active { @apply text-white; border-image: linear-gradient(90deg, #f05a28, #fbca0a) 1; }
+  .counter { @apply rounded-[3px] bg-[#2c2f35] px-1.5 font-mono text-[11px] leading-[18px] text-[#c9ccd3]; }
+  .pill    { @apply inline-block whitespace-nowrap rounded-[3px] px-1.5 text-xs font-medium leading-5; }
+  .p-ok    { @apply bg-[color-mix(in_oklab,var(--success)_16%,transparent)] text-success; }
+  .p-warn  { @apply bg-[color-mix(in_oklab,var(--attention)_18%,transparent)] text-attention; }
+  .p-err   { @apply bg-[color-mix(in_oklab,var(--danger)_18%,transparent)] text-danger; }
+  .p-info  { @apply bg-tint text-body; }
+}
+</style>
+</head>
+{% set online = devices | selectattr("online") | list %}
+{% set private = devices | selectattr("mac", "private_mac") | list %}
+{% set unnamed = devices | selectattr("vendor", "none") | rejectattr("mac", "private_mac") | list %}
+<body class="flex min-h-screen flex-col bg-bg font-sans text-[12.5px] leading-normal text-body antialiased">
+
+<!-- ================= Header bar ================= -->
+<header class="hdr border-b border-[#2a2d33] text-ink">
+  <div class="mx-auto flex max-w-[1320px] items-center gap-5 px-6 pt-6">
+    <a href="{{ url_for('index') }}" class="flex items-center gap-5">
+      <span class="mark mark-lit h-20 w-20" role="img" aria-label="Tracker logo"></span>
+      <span>
+        <span class="wordmark block text-[38px] leading-none text-[#e8fff1]"><span class="prompt" aria-hidden="true">&gt;</span><span class="lit">tracker</span></span>
+        <span class="mt-2 flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-[#8f96a8]">
+          <span class="h-px w-5 bg-[#2fd877]"></span>Network device inventory
+        </span>
+      </span>
+    </a>
+    <button id="themeBtn" class="ml-auto btn bg-[#2a2e37] text-white hover:bg-[#353943]" title="Theme: dark / light"></button>
+  </div>
+  <nav id="tabs" class="mx-auto mt-2 flex max-w-[1320px] gap-1 px-6">
+    <button data-tab="all" class="tab active">All devices <span class="counter">{{ devices | length }}</span></button>
+    <button data-tab="online" class="tab">Online <span class="counter">{{ online | length }}</span></button>
+    <button data-tab="offline" class="tab">Offline <span class="counter">{{ devices | length - online | length }}</span></button>
+  </nav>
+</header>
+
+<!-- ================= Central content box ================= -->
+<div class="mx-auto flex w-full max-w-[1320px] flex-1 flex-col px-6 py-6">
+  <div class="flex flex-1 flex-col rounded-[6px] border border-line bg-box">
+
+    <!-- Toolbar -->
+    <section class="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+      <span class="display mr-1 text-muted">Devices</span>
+      <input id="filter" type="search" class="input w-80" placeholder="Filter: IP, name, maker, MAC, type" aria-label="Filter devices">
+      <form method="post" action="{{ url_for('scan_now') }}">
+        <button class="btn btn-go" {{ "disabled" if status.scanning }}>{{ "◌ Scanning…" if status.scanning else "● Scan now" }}</button>
+      </form>
+      <div class="ml-auto flex items-center gap-2 font-mono text-xs text-muted">
+        {% if status.scanning %}
+          <span class="h-2 w-2 animate-pulse rounded-full bg-attention"></span><span>Scanning the network…</span>
+        {% elif devices %}
+          <span class="h-2 w-2 rounded-full bg-success"></span>
+          <span>Last scan {{ devices | map(attribute="last_seen") | max | ago }}</span>
+        {% endif %}
+        <span class="pill bg-tint text-ink">every {{ "%g" | format(minutes) }} min</span>
+      </div>
+    </section>
+
+    {% if status.error %}
+    <div class="border-b border-line px-4 py-2.5" role="alert"><span class="pill p-err mr-2">Scan failed</span>{{ status.error }}</div>
+    {% endif %}
+    {% if status.warning %}
+    <div class="border-b border-line px-4 py-2.5" role="alert"><span class="pill p-warn mr-2">MACs hidden</span>{{ status.warning }}</div>
+    {% endif %}
+
+    <main class="flex flex-1 flex-col gap-4 p-4">
+      <!-- KPI strip -->
+      <div class="grid grid-cols-2 overflow-hidden rounded-[4px] border border-line bg-card md:grid-cols-4">
+        {% for label, value, hint, colour in [
+             ("Online", online | length, "answered the last scan", "text-success"),
+             ("Known", devices | length, "seen since Tracker started", "text-ink"),
+             ("Private MAC", private | length, "maker hidden by the device", "text-attention"),
+             ("No maker found", unnamed | length, "MAC not in the maker list", "text-muted")] %}
+        <div class="kpi-cell px-4 py-3">
+          <div class="display text-muted">{{ label }}</div>
+          <div class="mt-1 font-mono text-[26px] font-semibold leading-none {{ colour }}">{{ value }}</div>
+          <div class="mt-1 text-[11px] text-muted">{{ hint }}</div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <!-- Device table -->
+      <div class="flex-1 overflow-x-auto rounded-[4px] border border-line bg-card">
+      {% if devices %}
+        <table class="w-full">
+          <thead><tr>
+            {% for h in ["Status", "IP address", "Device", "MAC address", "Type", "Last seen", ""] %}
+            <th class="display whitespace-nowrap border-b border-line bg-card px-3 py-2 text-left text-muted">{{ h }}</th>
+            {% endfor %}
+          </tr></thead>
+          <tbody>
+          {% for d in devices %}
+            <tr class="border-t border-line align-top hover:bg-tint" data-online="{{ 'yes' if d.online else 'no' }}"
+                data-text="{{ [d.ip, d.name, d.type, d.vendor or '', d.mac or ''] | join(' ') | lower }}">
+              <td class="px-3 py-2"><span class="pill {{ 'p-ok' if d.online else 'p-info' }}">{{ "● Online" if d.online else "○ Offline" }}</span></td>
+              <td class="whitespace-nowrap px-3 py-2 font-mono text-ink">{{ d.ip }}</td>
+              <td class="min-w-[220px] px-3 py-2">
+                <div class="font-medium text-ink [overflow-wrap:anywhere]">{{ d.name }}</div>
+                <div class="text-[11px] text-muted">{{ d.vendor or ("Private address, maker hidden" if d.mac is private_mac else "Maker unknown") }}</div>
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 font-mono text-muted">{{ d.mac or "—" }}
+                {% if d.mac is private_mac %}<span class="pill p-warn ml-1">private</span>{% endif %}</td>
+              <td class="whitespace-nowrap px-3 py-2"><span class="pill p-info">{{ d.type }}</span></td>
+              <td class="whitespace-nowrap px-3 py-2">
+                <div class="text-ink">{{ d.last_seen | ago }}</div>
+                <div class="font-mono text-[11px] text-muted">{{ d.last_seen | local }}</div>
+              </td>
+              <td class="px-3 py-2">
+                <details>
+                  <summary class="btn h-7 px-2 text-xs">Edit</summary>
+                  <form method="post" action="{{ url_for('edit_device', device_id=d.id) }}" class="mt-2 grid min-w-[200px] gap-2">
+                    <input name="name" class="input" value="{{ d.custom_name or '' }}" placeholder="{{ d.name }}" maxlength="80" aria-label="Name">
+                    <select name="type" class="input" aria-label="Device type">
+                      <option value="">Detect automatically</option>
+                      {% for t in types %}<option {{ "selected" if t == d.custom_type }}>{{ t }}</option>{% endfor %}
+                    </select>
+                    <button class="btn btn-go justify-center">Save</button>
+                    <button class="btn btn-stop justify-center" formaction="{{ url_for('remove_device', device_id=d.id) }}">Remove from list</button>
+                  </form>
+                </details>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        <div id="noMatch" class="hidden px-3 py-6 text-center text-muted">No devices match.</div>
+      {% else %}
+        <div class="px-3 py-10 text-center text-muted">{{ "The first scan is running. Devices will appear here shortly." if status.scanning else "No devices yet. Press Scan now." }}</div>
+      {% endif %}
+      </div>
+    </main>
+  </div>
+
+  <!-- Footer: notes in a gradient box -->
+  <footer class="foot mt-6">
+    <div class="grid gap-3 p-4 md:grid-cols-3">
+      <div class="foot-card">
+        <div class="mb-2 flex items-center gap-2.5">
+          <span class="foot-icon text-[#5794f2]"><svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></span>
+          <b class="text-[13px] font-semibold text-ink">What it does</b>
+        </div>
+        <p class="text-xs leading-relaxed text-muted">Pings every address on this network, reads the ARP table for each device's MAC, and keeps a list of who has been seen and when.</p>
+      </div>
+      <div class="foot-card">
+        <div class="mb-2 flex items-center gap-2.5">
+          <span class="foot-icon text-[#73bf69]"><svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h6"/></svg></span>
+          <b class="text-[13px] font-semibold text-ink">How names are found</b>
+        </div>
+        <p class="text-xs leading-relaxed text-muted">The device's own name from <span class="font-mono text-body">DNS → Bonjour → NetBIOS</span>. Failing that, the maker from the first half of the MAC, plus its last two bytes.</p>
+      </div>
+      <div class="foot-card">
+        <div class="mb-2 flex items-center gap-2.5">
+          <span class="foot-icon text-[#b877d9]"><svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg></span>
+          <b class="text-[13px] font-semibold text-ink">Private addresses</b>
+        </div>
+        <p class="text-xs leading-relaxed text-muted">Phones and laptops often use a random MAC, which hides the maker. If it changes, the device shows up as new. Use Edit to name it.</p>
+      </div>
+    </div>
+    <div class="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-[11px] text-muted">
+      <span class="flex items-center gap-2"><span class="mark h-5 w-5 text-green"></span>
+        <span class="wordmark text-green">tracker</span></span>
+      <span class="font-mono">Runs locally · 127.0.0.1 only</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+  const $ = s => document.querySelector(s);
+
+  // Theme toggle, same as PowerShark
+  const THEMES = {dark: "☾ Dark", light: "☀ Light"};
+  const syncTheme = () => $("#themeBtn").textContent = THEMES[document.documentElement.dataset.theme];
+  $("#themeBtn").onclick = () => {
+    const order = Object.keys(THEMES);
+    const next = order[(order.indexOf(document.documentElement.dataset.theme) + 1) % order.length];
+    const apply = () => { document.documentElement.dataset.theme = localStorage.theme = next; syncTheme(); };
+    document.startViewTransition ? document.startViewTransition(apply) : apply();
+  };
+  syncTheme();
+
+  // Tabs (All / Online / Offline) and the filter box both hide rows
+  let tab = "all";
+  const filter = $("#filter");
+  function applyFilter() {
+    const words = filter.value.toLowerCase();
+    let shown = 0;
+    for (const row of document.querySelectorAll("tbody tr")) {
+      const tabOk = tab === "all" || (tab === "online") === (row.dataset.online === "yes");
+      row.hidden = !(tabOk && row.dataset.text.includes(words));
+      if (!row.hidden) shown++;
+    }
+    $("#noMatch")?.classList.toggle("hidden", shown > 0);
+  }
+  filter.addEventListener("input", applyFilter);
+  for (const btn of document.querySelectorAll("#tabs .tab")) {
+    btn.onclick = () => {
+      document.querySelectorAll("#tabs .tab").forEach(b => b.classList.toggle("active", b === btn));
+      tab = btn.dataset.tab;
+      applyFilter();
+    };
+  }
+
+  // Reload when a scan finishes, unless you are in the middle of editing or filtering.
+  let wasScanning = {{ status.scanning | tojson }}, reloadDue = false;
+  setInterval(async () => {
+    try {
+      const now = (await (await fetch("{{ url_for('api_status') }}")).json()).scanning;
+      if (wasScanning && !now) reloadDue = true;
+      wasScanning = now;
+    } catch { return; }  // the app was stopped
+    if (reloadDue && !document.querySelector("details[open]") && !filter.value) location.reload();
+  }, 2000);
+</script>
+</body>
+</html>

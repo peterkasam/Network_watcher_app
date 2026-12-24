@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="geometricPrecision">
+  <title>Tracker</title>
+  <!-- Full-colour app tile: PowerShark's blue tile, a white magnifying glass with a green
+       glass, and the green network pulse PowerShark uses on its waterline. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5468ff"/><stop offset="1" stop-color="#3a4bea"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="38%" cy="32%" r="70%">
+      <stop offset="0" stop-color="#2fd877" stop-opacity=".45"/><stop offset="1" stop-color="#12a150" stop-opacity=".15"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#tile)"/>
+  <circle cx="27" cy="27" r="14" fill="url(#glass)"/>
+  <path d="M37.5 37.5 L50 50" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="27" cy="27" r="14" fill="none" stroke="#fff" stroke-width="5"/>
+  <path d="M17 28 H21.5 L24.5 21 L29 34 L32 28 H37" fill="none" stroke="#2fd877" stroke-width="3"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- glint on the glass -->
+  <path d="M19.5 21 A10 10 0 0 1 25 16.5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+</svg>

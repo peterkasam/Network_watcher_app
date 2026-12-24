@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Tracker</title>
+  <!-- One flat colour: a solid disc with a magnifying glass cut out of it, and inside the
+       lens the same network pulse PowerShark uses. In the page it is a CSS mask (.mark),
+       so the page picks the colour. As a favicon it follows the browser's light/dark setting. -->
+  <style>
+    .disc { fill: #12a150 }
+    @media (prefers-color-scheme: dark) { .disc { fill: #2fd877 } }
+  </style>
+  <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+    <rect width="64" height="64" fill="#fff"/>
+    <!-- lens ring -->
+    <circle cx="27" cy="27" r="14" fill="none" stroke="#000" stroke-width="5"/>
+    <!-- handle -->
+    <path d="M37.5 37.5 L49 49" stroke="#000" stroke-width="8" stroke-linecap="round"/>
+    <!-- packet pulse inside the lens -->
+    <path d="M17 28 H21.5 L24.5 21 L29 34 L32 28 H37" fill="none" stroke="#000" stroke-width="3"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </mask>
+  <circle class="disc" cx="32" cy="32" r="32" mask="url(#cut)"/>
+</svg>

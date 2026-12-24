@@ -1,0 +1,20 @@
+# Run Tracker with Docker Compose on a Linux machine:
+#   docker compose up -d --build     start (and rebuild after a git pull)
+#   docker compose logs -f           watch the scans
+#   docker compose down              stop (the device list stays in the volume)
+services:
+  tracker:
+    build: .
+    image: tracker
+    container_name: tracker
+    network_mode: host            # see the real LAN and ARP table (Linux only)
+    environment:
+      TRACKER_PORT: "5050"        # change if another app on the host uses 5050
+      TRACKER_INTERVAL: "300"     # seconds between scans
+      # TRACKER_NETWORK: "192.168.1.0/24"   # set if the wrong network is picked
+    volumes:
+      - tracker-data:/data
+    restart: unless-stopped       # start again after a crash or a reboot
+
+volumes:
+  tracker-data:
